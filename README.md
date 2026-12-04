@@ -1,5 +1,6 @@
 # Face Recognition Service
 
+[![CI](https://github.com/atharvashinde17/Face-Recognition-Service/actions/workflows/ci.yml/badge.svg)](https://github.com/atharvashinde17/Face-Recognition-Service/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?logo=fastapi&logoColor=white)
 ![MongoDB](https://img.shields.io/badge/MongoDB-PyMongo%204.9-47A248?logo=mongodb&logoColor=white)
@@ -9,6 +10,8 @@ A reusable REST service for **face enrollment, face verification, blink-based li
 tracking**, built with FastAPI, `face_recognition` (dlib) and MongoDB. Other applications, such as an
 attendance or HR system, can call it to confirm that the person in front of the camera is a live, enrolled person
 before letting them punch in.
+
+**Live demo:** _coming soon_
 
 ## Features
 
@@ -100,6 +103,7 @@ Interactive documentation (Swagger UI) is generated automatically at **http://12
 | Image processing | OpenCV, NumPy, Pillow, SciPy |
 | Database | MongoDB (PyMongo) with indexes on enrollment, verification and audit ids |
 | Front end | Plain HTML and JavaScript pages using the browser webcam API |
+| Deployment | Docker, Render, MongoDB Atlas, GitHub Actions CI |
 
 ## Getting started
 
@@ -133,7 +137,7 @@ created automatically at startup.
 
 ### 4. Try it in the browser
 
-With the service running, open these pages directly in a browser:
+With the service running, open **http://127.0.0.1:8000/**. The service also serves the web pages (from `web/`):
 
 | Page | What it does |
 |---|---|
@@ -145,6 +149,30 @@ With the service running, open these pages directly in a browser:
 | `view_audit.html` | Browse the audit log |
 
 Sample images for testing are included (`test_photo_1.jpg`, `test_photo_2.jpg`, `test_photo_3.jpeg`).
+
+### 5. Smoke test
+
+`python tests/smoke_test.py http://127.0.0.1:8000 test_photo_3.jpeg` enrolls a sample photo, verifies it,
+checks that an unknown person is rejected, and deletes the test enrollment. GitHub Actions runs the same test
+on every push, against the Docker image and a real MongoDB.
+
+## Deployment
+
+The live demo runs on **Render** (free web service, Docker) with a free **MongoDB Atlas** cluster.
+
+- `Dockerfile`: Python 3.11 image with a prebuilt dlib (`dlib-bin`) and headless OpenCV
+  (`requirements-deploy.txt`). It listens on `$PORT`. The service uses about 250 MB of RAM.
+- `render.yaml`: Render Blueprint. In Render, choose **New → Blueprint**, pick this repository, and paste the
+  Atlas connection string when asked for `MONGO_URI`.
+- Configuration through environment variables:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MONGO_URI` | `mongodb://localhost:27017` | MongoDB connection string |
+| `DB_NAME` | `face_service` | Database name |
+| `DATA_RETENTION_HOURS` | `0` (keep forever) | If set, MongoDB TTL indexes delete records this many hours after creation (24 in the public demo) |
+
+To run the container anywhere: `docker build -t face-service . && docker run -p 8000:8000 -e MONGO_URI=... face-service`.
 
 ## Project structure
 
@@ -166,8 +194,11 @@ face-recognition-service/
 │   ├── models/                  # MongoDB document builders and status enums
 │   ├── schemas/                 # Pydantic request/response models
 │   └── db/session.py            # MongoDB client, collections and indexes
-├── *.html                       # Browser pages for enrollment, verification and viewers
-├── requirements.txt
+├── web/                         # Browser pages (served at /): enrollment, live verification, viewers
+├── tests/smoke_test.py          # End-to-end test: enroll, verify, reject unknown person
+├── Dockerfile, requirements-deploy.txt, render.yaml   # Deployment (Docker, Render)
+├── .github/workflows/ci.yml     # CI: build the image and run the smoke test against MongoDB
+├── requirements.txt             # Local development
 └── README.md
 ```
 

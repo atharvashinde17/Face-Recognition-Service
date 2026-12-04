@@ -101,6 +101,7 @@
 <div id="result"></div>
 
 <script>
+const API_BASE = location.protocol.startsWith('http') ? location.origin : 'http://127.0.0.1:8000';
 const video = document.getElementById('video');
 const canvas = document.getElementById('canvas');
 const captureBtn = document.getElementById('captureBtn');
@@ -161,7 +162,7 @@ enrollBtn.addEventListener('click', async () => {
   resultDiv.className = "";
 
   try {
-    const response = await fetch('http://127.0.0.1:8000/enrollments', {
+    const response = await fetch(`${API_BASE}/enrollments`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -186,7 +187,7 @@ enrollBtn.addEventListener('click', async () => {
     }
   } catch (err) {
     resultDiv.textContent = "Request failed: " + err.message +
-      "\n\nMake sure the API server is running at http://127.0.0.1:8000";
+      "\n\nMake sure the API server is running at " + API_BASE;
     resultDiv.className = "error";
   } finally {
     enrollBtn.disabled = false;

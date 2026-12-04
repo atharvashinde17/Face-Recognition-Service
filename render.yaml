@@ -1,0 +1,14 @@
+# Render Blueprint: New -> Blueprint -> pick this repository. Render asks for MONGO_URI once.
+services:
+  - type: web
+    name: face-recognition-service
+    runtime: docker
+    plan: free
+    healthCheckPath: /monitoring/status
+    envVars:
+      - key: MONGO_URI          # MongoDB Atlas connection string (secret, entered in the Render dashboard)
+        sync: false
+      - key: DB_NAME
+        value: face_service
+      - key: DATA_RETENTION_HOURS   # public demo: records are deleted automatically after 24 hours
+        value: "24"

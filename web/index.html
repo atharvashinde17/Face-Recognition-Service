@@ -128,6 +128,12 @@
     <p>FRD v1.0 — Enrollment, Verification, Liveness &amp; Audit</p>
   </div>
 
+  <div style="background:#fff8e1;border:1px solid #ffe08a;border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:14px;color:#5d4a00;line-height:1.5;">
+    <strong>Public demo.</strong> Names and IDs you enroll are visible to every visitor, and all records are
+    deleted automatically after 24 hours. Only enroll yourself, and use a made-up name if you prefer.
+    The first request after a quiet period can take about a minute while the free server wakes up.
+  </div>
+
   <div id="statusBar" class="status-bar checking">
     <span class="status-dot dot-checking" id="statusDot"></span>
     <span id="statusText">Checking service status...</span>
@@ -167,7 +173,7 @@
   </div>
 
   <div class="footer">
-    <a href="http://127.0.0.1:8000/docs" target="_blank">API Documentation (Swagger)</a>
+    <a href="/docs" target="_blank">API Documentation (Swagger)</a>
     &nbsp;·&nbsp;
     Face Recognition Service v1.0
   </div>
@@ -175,7 +181,7 @@
 </div>
 
 <script>
-const API_BASE = 'http://127.0.0.1:8000';
+const API_BASE = location.protocol.startsWith('http') ? location.origin : 'http://127.0.0.1:8000';
 
 async function checkServiceStatus() {
   const bar = document.getElementById('statusBar');

@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  docker-smoke-test:
+    runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:7
+        ports: ["27017:27017"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the Docker image
+        run: docker build -t face-service .
+
+      - name: Start the service
+        run: |
+          docker run -d --name app --network host \
+            -e MONGO_URI=mongodb://localhost:27017 -e DB_NAME=ci -e DATA_RETENTION_HOURS=24 -e PORT=8000 \
+            face-service
+          for i in $(seq 1 60); do curl -sf http://localhost:8000/monitoring/status && break; sleep 2; done
+          docker logs app
+
+      - name: Smoke test
+        run: |
+          set -e
+          curl -sf http://localhost:8000/monitoring/status
+          curl -sf http://localhost:8000/ | grep -q "Face Recognition Service"
+          curl -sf http://localhost:8000/docs > /dev/null
+          python3 tests/smoke_test.py http://localhost:8000 test_photo_3.jpeg
+
+      - name: Service logs
+        if: always()
+        run: docker logs app

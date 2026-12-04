@@ -1,0 +1,15 @@
+# Linux / Docker deployment. Local development on Windows or macOS uses requirements.txt.
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+pydantic==2.9.2
+pymongo==4.9.1
+dlib-bin==20.0.1.post1
+face_recognition_models==0.3.0
+Click>=6.0
+setuptools<81
+opencv-python-headless==4.10.0.84
+numpy==1.26.4
+Pillow==10.4.0
+scipy==1.14.1
+python-multipart==0.0.12
+python-dateutil==2.9.0.post0

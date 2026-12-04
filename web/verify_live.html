@@ -63,7 +63,7 @@ const liveStatusDiv = document.getElementById('liveStatus');
 const resultDiv   = document.getElementById('result');
 const hintEl      = document.getElementById('hint');
 
-const API_BASE         = 'http://127.0.0.1:8000';
+const API_BASE         = location.protocol.startsWith('http') ? location.origin : 'http://127.0.0.1:8000';
 const FRAME_INTERVAL_MS = 300; // gap between frames — increased to give server time to respond
 const TYPING_DEBOUNCE_MS = 800;
 

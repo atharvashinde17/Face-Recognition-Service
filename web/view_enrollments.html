@@ -106,6 +106,7 @@
 <div id="list"></div>
 
 <script>
+const API_BASE = location.protocol.startsWith('http') ? location.origin : 'http://127.0.0.1:8000';
 const listDiv = document.getElementById('list');
 const loadingDiv = document.getElementById('loading');
 const errorDiv = document.getElementById('error');
@@ -117,7 +118,7 @@ async function loadEnrollments() {
   loadingDiv.textContent = 'Loading enrollments...';
 
   try {
-    const response = await fetch('http://127.0.0.1:8000/enrollments/all');
+    const response = await fetch(`${API_BASE}/enrollments/all`);
     if (!response.ok) {
       throw new Error('Server responded with status ' + response.status);
     }
@@ -173,7 +174,7 @@ async function loadEnrollments() {
   } catch (err) {
     loadingDiv.textContent = '';
     errorDiv.textContent = 'Failed to load enrollments: ' + err.message +
-      '\n\nMake sure the API server is running at http://127.0.0.1:8000';
+      '\n\nMake sure the API server is running at ' + API_BASE;
   }
 }
 

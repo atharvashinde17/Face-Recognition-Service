@@ -2,8 +2,11 @@
 App entrypoint. Run with:
     uvicorn app.main:app --reload
 """
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app.db.session import create_indexes
 from app.api import enrollment, verification, audit, monitoring, liveness
@@ -33,6 +36,6 @@ app.include_router(liveness.router)
 app.include_router(public.router)
 
 
-@app.get("/")
-def root():
-    return {"message": "Face Recognition Service is running. See /docs for API documentation."}
+# Web pages (web/index.html at "/"). Mounted last so that every API route above takes precedence.
+WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
+app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")

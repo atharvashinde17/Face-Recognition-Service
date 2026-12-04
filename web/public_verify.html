@@ -93,7 +93,7 @@ const hintEl        = document.getElementById('hint');
 const toggleRaw     = document.getElementById('toggleRaw');
 const rawJsonEl     = document.getElementById('rawJson');
 
-const API_BASE          = 'http://127.0.0.1:8000';
+const API_BASE          = location.protocol.startsWith('http') ? location.origin : 'http://127.0.0.1:8000';
 const FRAME_INTERVAL_MS = 150; // gap after response before next frame — prevents overlap
 // Lowered from 300ms: a real blink lasts ~100-400ms, and at 300ms sampling
 // gaps (on top of ~150-250ms processing time per frame) a fast blink could

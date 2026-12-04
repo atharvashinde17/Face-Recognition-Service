@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Face Verification (Live)</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    max-width: 480px;
+    margin: 40px auto;
+    padding: 0 20px;
+  }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  p.subtitle { color: #555; margin-top: 0; margin-bottom: 24px; }
+  label { display: block; margin-top: 16px; margin-bottom: 4px; font-weight: bold; font-size: 14px; }
+  input[type="text"] {
+    width: 100%; padding: 8px; box-sizing: border-box; font-size: 14px;
+    border: 2px solid #e5e7eb; border-radius: 4px; transition: border-color 0.2s;
+  }
+  input[type="text"].active { border-color: #7c3aed; }
+  video, canvas { width: 100%; border-radius: 4px; background: #222; margin-top: 8px; }
+  canvas { display: none; }
+  #liveStatus {
+    display: none; margin-top: 14px; padding: 10px 14px;
+    border-radius: 6px; font-size: 14px; font-weight: bold; text-align: center;
+  }
+  .status-waiting  { background: #fef9c3; color: #854d0e; }
+  .status-progress { background: #dbeafe; color: #1e40af; }
+  .status-passed   { background: #dcfce7; color: #166534; }
+  .status-failed   { background: #fee2e2; color: #991b1b; }
+  .status-warning  { background: #ffedd5; color: #9a3412; }
+  #result { margin-top: 20px; padding: 14px; border-radius: 6px; font-size: 14px; }
+  .success { background: #dcfce7; color: #166534; border: 1px solid #16a34a; }
+  .error   { background: #fee2e2; color: #991b1b; border: 1px solid #991b1b; }
+  .result-row { margin: 4px 0; }
+  .result-row span { font-weight: bold; }
+  .score-bar-bg { background: #e5e7eb; border-radius: 8px; height: 10px; margin-top: 8px; overflow: hidden; }
+  .score-bar-fill { height: 100%; }
+  .hint { font-size: 12px; color: #6b7280; margin-top: 4px; }
+</style>
+</head>
+<body>
+
+<h1>Face Verification (Live)</h1>
+<p class="subtitle">Enter your Person ID — liveness check and verification happen automatically.</p>
+
+<label for="personId">Person ID</label>
+<input type="text" id="personId" placeholder="e.g. EMP001" autocomplete="off">
+<p class="hint" id="hint">Start typing your Person ID to begin.</p>
+
+<label>Camera</label>
+<video id="video" autoplay playsinline muted></video>
+<canvas id="canvas"></canvas>
+
+<div id="liveStatus" style="display:none;"></div>
+<div id="result"></div>
+
+<script>
+const video       = document.getElementById('video');
+const canvas      = document.getElementById('canvas');
+const personIdInput = document.getElementById('personId');
+const liveStatusDiv = document.getElementById('liveStatus');
+const resultDiv   = document.getElementById('result');
+const hintEl      = document.getElementById('hint');
+
+const API_BASE         = 'http://127.0.0.1:8000';
+const FRAME_INTERVAL_MS = 300; // gap between frames — increased to give server time to respond
+const TYPING_DEBOUNCE_MS = 800;
+
+const TERMINAL_STATUSES = ['PASSED', 'FAILED', 'TIMEOUT', 'SPOOF_DETECTED'];
+const WARNING_STATUSES  = ['FACE_NOT_FOUND', 'FACE_TOO_FAR', 'FACE_TOO_CLOSE'];
+
+let streamInterval  = null;
+let debounceTimer   = null;
+let sessionRunning  = false; // prevents overlapping sessions while user keeps typing
+
+// Start camera on page load.
+navigator.mediaDevices.getUserMedia({ video: true })
+  .then(stream => { video.srcObject = stream; })
+  .catch(err => {
+    resultDiv.innerHTML = "Camera access failed: " + err.message;
+    resultDiv.className = "error";
+  });
+
+function captureFrameBase64() {
+  canvas.width  = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg').split(',')[1];
+}
+
+function setLiveStatus(text, cssClass) {
+  liveStatusDiv.style.display = 'block';
+  liveStatusDiv.textContent   = text;
+  liveStatusDiv.className     = cssClass;
+}
+
+function resetUI() {
+  // Clear whichever timer is active — could be setInterval or setTimeout
+  // depending on where in the flow we are.
+  clearTimeout(streamInterval);
+  clearInterval(streamInterval);
+  streamInterval = null;
+  sessionRunning = false;
+  liveStatusDiv.style.display = 'none';
+  resultDiv.innerHTML = '';
+  resultDiv.className = '';
+  personIdInput.classList.remove('active');
+}
+
+// Listen for typing — debounce so we wait until the user pauses.
+personIdInput.addEventListener('input', () => {
+  const personId = personIdInput.value.trim();
+
+  // Always reset everything when user types — clean slate every time.
+  clearTimeout(debounceTimer);
+  clearTimeout(streamInterval);
+  clearInterval(streamInterval);
+  streamInterval = null;
+  sessionRunning = false;  // force reset regardless of current state
+
+  resultDiv.innerHTML = '';
+  resultDiv.className = '';
+  liveStatusDiv.style.display = 'none';
+  personIdInput.classList.remove('active');
+
+  if (!personId) {
+    hintEl.textContent = 'Start typing your Person ID to begin.';
+    return;
+  }
+
+  hintEl.textContent = `Starting in ${TYPING_DEBOUNCE_MS / 1000}s...`;
+
+  debounceTimer = setTimeout(() => {
+    startFullFlow(personId);
+  }, TYPING_DEBOUNCE_MS);
+});
+
+async function startFullFlow(personId) {
+  if (sessionRunning) return;
+  sessionRunning = true;
+  personIdInput.classList.add('active');
+  hintEl.textContent = 'Liveness check in progress...';
+
+  setLiveStatus('Starting liveness check...', 'status-waiting');
+
+  try {
+    // Step 1 — start a liveness session.
+    const startRes  = await fetch(`${API_BASE}/liveness/start`, { method: 'POST' });
+    const startData = await startRes.json();
+    const sessionId = startData.sessionId;
+
+    setLiveStatus(startData.instruction, 'status-progress');
+
+    // Step 2 — stream frames until the session reaches a terminal state.
+    const finalLivenessStatus = await streamFramesUntilDone(sessionId);
+
+    if (finalLivenessStatus === 'PASSED') {
+      // Step 3 — immediately capture and verify, no button click needed.
+      setLiveStatus('Liveness PASSED — capturing verification photo...', 'status-passed');
+      await runVerification(personId, sessionId);
+    } else if (finalLivenessStatus === 'SPOOF_DETECTED') {
+      setLiveStatus('Spoof attempt detected — please use a live camera.', 'status-failed');
+    } else {
+      setLiveStatus(
+        `Liveness did not pass (${finalLivenessStatus}). ` +
+        `Edit your Person ID to try again.`,
+        'status-failed'
+      );
+    }
+
+  } catch (err) {
+    resultDiv.innerHTML = 'Request failed: ' + err.message +
+      '<br><br>Make sure the API server is running at ' + API_BASE;
+    resultDiv.className = 'error';
+  } finally {
+    sessionRunning = false;
+    personIdInput.classList.remove('active');
+    hintEl.textContent = 'Edit Person ID to run again.';
+  }
+}
+
+function streamFramesUntilDone(sessionId) {
+  // Uses recursive setTimeout instead of setInterval so the next frame
+  // is only sent AFTER the previous response arrives — prevents frames
+  // piling up when the server takes longer than FRAME_INTERVAL_MS to respond,
+  // which was causing liveness to stall under heavier processing load.
+  return new Promise((resolve) => {
+    let stopped = false;
+
+    async function sendNextFrame() {
+      if (stopped) return;
+      try {
+        const frame = captureFrameBase64();
+        const res   = await fetch(`${API_BASE}/liveness/frame`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId, image: frame })
+        });
+        const data = await res.json();
+
+        if (data.message) {
+          const isWarning = WARNING_STATUSES.includes(data.status);
+          setLiveStatus(data.message, isWarning ? 'status-warning' : 'status-progress');
+        }
+
+        if (TERMINAL_STATUSES.includes(data.status)) {
+          stopped = true;
+          resolve(data.status);
+        } else {
+          // Wait FRAME_INTERVAL_MS after response before sending next frame.
+          streamInterval = setTimeout(sendNextFrame, FRAME_INTERVAL_MS);
+        }
+      } catch (err) {
+        stopped = true;
+        resolve('FAILED');
+      }
+    }
+
+    // Start the first frame immediately.
+    sendNextFrame();
+  });
+}
+
+async function runVerification(personId, sessionId) {
+  const finalFrame  = captureFrameBase64();
+  const startTime   = performance.now();
+
+  const res  = await fetch(`${API_BASE}/verifications`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ personId, sessionId, image: finalFrame })
+  });
+  const data = await res.json();
+
+  const elapsedSec = ((performance.now() - startTime) / 1000).toFixed(2);
+  renderVerificationResult(data, elapsedSec);
+}
+
+function renderVerificationResult(data, elapsedSec) {
+  const isVerified   = data.status === 'VERIFIED';
+  const scorePercent = Math.round((data.confidenceScore || 0) * 100);
+  const elapsed      = parseFloat(elapsedSec);
+
+  let perfLabel, perfColor;
+  if (elapsed <= 3.0)      { perfLabel = `${elapsedSec}s — within target (≤3s)`;    perfColor = '#166534'; }
+  else if (elapsed <= 4.0) { perfLabel = `${elapsedSec}s — acceptable (≤4s)`;       perfColor = '#854d0e'; }
+  else                     { perfLabel = `${elapsedSec}s — exceeded maximum (>4s)`; perfColor = '#991b1b'; }
+
+  const statusMessages = {
+    'VERIFIED':          null,
+    'FAILED':            'Face did not match the enrolled record.',
+    'NOT_ENROLLED':      'No enrollment found for this Person ID.',
+    'NO_FACE_FOUND':     'No face detected in the captured photo.',
+    'MULTIPLE_FACES':    'Multiple faces detected — only one person should be in frame.',
+    'LOW_QUALITY_IMAGE': 'Image quality too low — try better lighting.',
+    'INVALID_IMAGE':     'Image could not be processed.',
+    'LIVENESS_FAILED':   'Liveness check did not pass.',
+    'FACE_TOO_FAR':      'You were too far from the camera — move closer and try again.',
+    'FACE_TOO_CLOSE':    'You were too close to the camera — move back and try again.',
+    'SPOOF_DETECTED':    'Possible screen or photo replay detected.',
+    'SYSTEM_ERROR':      'An unexpected error occurred.',
+  };
+
+  const statusMsg = statusMessages[data.status];
+
+  resultDiv.className = isVerified ? 'success' : 'error';
+  resultDiv.innerHTML = `
+    <div class="result-row"><span>Status:</span> ${data.status}</div>
+    ${statusMsg ? `<div class="result-row">${statusMsg}</div>` : ''}
+    <div class="result-row"><span>Confidence Score:</span> ${data.confidenceScore}</div>
+    <div class="score-bar-bg">
+      <div class="score-bar-fill" style="width:${scorePercent}%; background:${isVerified ? '#16a34a' : '#991b1b'}"></div>
+    </div>
+    ${data.failureReason ? `<div class="result-row"><span>Reason:</span> ${data.failureReason}</div>` : ''}
+    <div class="result-row"><span>Verification ID:</span> ${data.verificationId}</div>
+    <div class="result-row"><span>Timestamp:</span> ${new Date(data.timestamp).toLocaleString()}</div>
+    <div class="result-row" style="margin-top:8px; color:${perfColor};">
+      <span>Verification Time:</span> ${perfLabel}
+    </div>
+  `;
+}
+</script>
+
+</body>
+</html>

@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Enrollment Viewer</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    max-width: 800px;
+    margin: 40px auto;
+    padding: 0 20px;
+  }
+  h1 {
+    font-size: 22px;
+    margin-bottom: 4px;
+  }
+  p.subtitle {
+    color: #555;
+    margin-top: 0;
+    margin-bottom: 24px;
+  }
+  button {
+    padding: 8px 14px;
+    font-size: 14px;
+    cursor: pointer;
+    border: none;
+    border-radius: 4px;
+    background: #2563eb;
+    color: white;
+    margin-bottom: 20px;
+  }
+  .card {
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+  }
+  .name {
+    font-weight: bold;
+    font-size: 16px;
+  }
+  .status {
+    font-size: 12px;
+    font-weight: bold;
+    padding: 3px 8px;
+    border-radius: 12px;
+    color: white;
+  }
+  .status-ENROLLED { background: #16a34a; }
+  .status-PENDING  { background: #ca8a04; }
+  .status-DISABLED { background: #6b7280; }
+  .status-DELETED  { background: #991b1b; }
+  .status-FAILED   { background: #991b1b; }
+
+  .field {
+    font-size: 13px;
+    color: #374151;
+    margin: 2px 0;
+  }
+  .field span {
+    font-weight: bold;
+  }
+  .template-toggle {
+    margin-top: 10px;
+    font-size: 13px;
+    color: #2563eb;
+    cursor: pointer;
+    text-decoration: underline;
+    display: inline-block;
+  }
+  .template-box {
+    display: none;
+    margin-top: 8px;
+    background: #f3f4f6;
+    border-radius: 4px;
+    padding: 10px;
+    font-family: monospace;
+    font-size: 11px;
+    word-break: break-all;
+    max-height: 150px;
+    overflow-y: auto;
+  }
+  #loading, #error {
+    font-size: 14px;
+  }
+  #error {
+    color: #991b1b;
+  }
+</style>
+</head>
+<body>
+
+<h1>Enrollment Viewer</h1>
+<p class="subtitle">Shows every enrollment record stored in MongoDB, including the stored face embedding.</p>
+
+<button id="refreshBtn">Refresh</button>
+
+<div id="loading"></div>
+<div id="error"></div>
+<div id="list"></div>
+
+<script>
+const listDiv = document.getElementById('list');
+const loadingDiv = document.getElementById('loading');
+const errorDiv = document.getElementById('error');
+const refreshBtn = document.getElementById('refreshBtn');
+
+async function loadEnrollments() {
+  listDiv.innerHTML = '';
+  errorDiv.textContent = '';
+  loadingDiv.textContent = 'Loading enrollments...';
+
+  try {
+    const response = await fetch('http://127.0.0.1:8000/enrollments/all');
+    if (!response.ok) {
+      throw new Error('Server responded with status ' + response.status);
+    }
+    const enrollments = await response.json();
+
+    loadingDiv.textContent = '';
+
+    if (enrollments.length === 0) {
+      listDiv.innerHTML = '<p>No enrollments found yet. Use the enrollment page to create one.</p>';
+      return;
+    }
+
+    enrollments.forEach((e, index) => {
+      const card = document.createElement('div');
+      card.className = 'card';
+
+      const templateLength = e.faceTemplate ? e.faceTemplate.length : 0;
+      const templatePreview = e.faceTemplate
+        ? JSON.stringify(e.faceTemplate)
+        : 'Not available';
+
+      card.innerHTML = `
+        <div class="card-header">
+          <span class="name">${e.personName}</span>
+          <span class="status status-${e.enrollmentStatus}">${e.enrollmentStatus}</span>
+        </div>
+        <div class="field"><span>Person ID:</span> ${e.personId}</div>
+        <div class="field"><span>Enrollment ID:</span> ${e.enrollmentId}</div>
+        <div class="field"><span>Organisation ID:</span> ${e.organizationId || 'N/A'}</div>
+        <div class="field"><span>Enrolled On:</span> ${new Date(e.enrolledOn).toLocaleString()}</div>
+        <div class="field"><span>Luminance:</span> ${e.luminance ?? 'N/A'} (0-255 scale)</div>
+        <div class="field"><span>Face Angle (Yaw):</span> ${e.faceAngleYaw ?? 'N/A'}&deg;</div>
+        <div class="field"><span>Face Angle (Roll):</span> ${e.faceAngleRoll ?? 'N/A'}&deg;</div>
+        <div class="field"><span>Shadow Score:</span> ${e.shadowScore ?? 'N/A'} (0 = even lighting, 1 = strong shadow)</div>
+        <div class="field"><span>Face Embedding Size:</span> ${templateLength} numbers</div>
+        <div class="template-toggle" data-index="${index}">Show face embedding (faceTemplate)</div>
+        <div class="template-box" id="template-${index}">${templatePreview}</div>
+      `;
+      listDiv.appendChild(card);
+    });
+
+    // Wire up the show/hide toggles after cards are in the DOM.
+    document.querySelectorAll('.template-toggle').forEach(toggle => {
+      toggle.addEventListener('click', () => {
+        const idx = toggle.getAttribute('data-index');
+        const box = document.getElementById('template-' + idx);
+        const isVisible = box.style.display === 'block';
+        box.style.display = isVisible ? 'none' : 'block';
+        toggle.textContent = isVisible ? 'Show face embedding (faceTemplate)' : 'Hide face embedding (faceTemplate)';
+      });
+    });
+
+  } catch (err) {
+    loadingDiv.textContent = '';
+    errorDiv.textContent = 'Failed to load enrollments: ' + err.message +
+      '\n\nMake sure the API server is running at http://127.0.0.1:8000';
+  }
+}
+
+refreshBtn.addEventListener('click', loadEnrollments);
+window.addEventListener('DOMContentLoaded', loadEnrollments);
+</script>
+
+</body>
+</html>

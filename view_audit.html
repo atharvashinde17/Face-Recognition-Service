@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Audit Log Viewer</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    max-width: 800px;
+    margin: 40px auto;
+    padding: 0 20px;
+  }
+  h1 {
+    font-size: 22px;
+    margin-bottom: 4px;
+  }
+  p.subtitle {
+    color: #555;
+    margin-top: 0;
+    margin-bottom: 24px;
+  }
+  .controls {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 20px;
+    align-items: center;
+  }
+  button {
+    padding: 8px 14px;
+    font-size: 14px;
+    cursor: pointer;
+    border: none;
+    border-radius: 4px;
+    background: #2563eb;
+    color: white;
+  }
+  select {
+    padding: 7px 10px;
+    font-size: 14px;
+    border-radius: 4px;
+    border: 1px solid #d1d5db;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid #e5e7eb;
+  }
+  th {
+    background: #f9fafb;
+    font-weight: bold;
+  }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: bold;
+    color: white;
+  }
+  .badge-enrollment { background: #2563eb; }
+  .badge-verification { background: #7c3aed; }
+  .event-success { color: #166534; }
+  .event-failure { color: #991b1b; }
+  #loading, #error {
+    font-size: 14px;
+  }
+  #error {
+    color: #991b1b;
+  }
+</style>
+</head>
+<body>
+
+<h1>Audit Log Viewer</h1>
+<p class="subtitle">Timeline of every enrollment and verification event recorded by the system.</p>
+
+<div class="controls">
+  <button id="refreshBtn">Refresh</button>
+  <select id="filterSelect">
+    <option value="all">All Events</option>
+    <option value="enrollment">Enrollment Events Only</option>
+    <option value="verification">Verification Events Only</option>
+  </select>
+</div>
+
+<div id="loading"></div>
+<div id="error"></div>
+<table id="logTable" style="display:none;">
+  <thead>
+    <tr>
+      <th>Timestamp</th>
+      <th>Category</th>
+      <th>Event Type</th>
+      <th>Person ID</th>
+      <th>Details</th>
+      <th>Performed By</th>
+    </tr>
+  </thead>
+  <tbody id="logBody"></tbody>
+</table>
+
+<script>
+const API_BASE = 'http://127.0.0.1:8000';
+const loadingDiv = document.getElementById('loading');
+const errorDiv = document.getElementById('error');
+const logTable = document.getElementById('logTable');
+const logBody = document.getElementById('logBody');
+const refreshBtn = document.getElementById('refreshBtn');
+const filterSelect = document.getElementById('filterSelect');
+
+const ENROLLMENT_EVENTS = ['ENROLLMENT_CREATED', 'ENROLLMENT_UPDATED', 'ENROLLMENT_DISABLED', 'ENROLLMENT_DELETED'];
+const VERIFICATION_EVENTS = ['VERIFICATION_ATTEMPTED', 'VERIFICATION_SUCCESSFUL', 'VERIFICATION_FAILED', 'VERIFICATION_REJECTED'];
+const SUCCESS_EVENTS = ['ENROLLMENT_CREATED', 'ENROLLMENT_UPDATED', 'VERIFICATION_SUCCESSFUL'];
+
+let allLogs = [];
+
+async function loadAuditLogs() {
+  logTable.style.display = 'none';
+  errorDiv.textContent = '';
+  loadingDiv.textContent = 'Loading audit logs...';
+
+  try {
+    const response = await fetch(`${API_BASE}/audit/all`);
+    if (!response.ok) {
+      throw new Error('Server responded with status ' + response.status);
+    }
+    allLogs = await response.json();
+    loadingDiv.textContent = '';
+    renderLogs();
+  } catch (err) {
+    loadingDiv.textContent = '';
+    errorDiv.textContent = 'Failed to load audit logs: ' + err.message +
+      '\n\nMake sure the API server is running at ' + API_BASE;
+  }
+}
+
+function categoryFor(eventType) {
+  if (ENROLLMENT_EVENTS.includes(eventType)) return 'enrollment';
+  if (VERIFICATION_EVENTS.includes(eventType)) return 'verification';
+  return 'other';
+}
+
+function renderLogs() {
+  const filter = filterSelect.value;
+  const filtered = allLogs.filter(log => {
+    if (filter === 'all') return true;
+    return categoryFor(log.eventType) === filter;
+  });
+
+  if (filtered.length === 0) {
+    logTable.style.display = 'none';
+    errorDiv.textContent = '';
+    loadingDiv.textContent = 'No audit events found yet. Try enrolling or verifying someone first.';
+    return;
+  }
+
+  loadingDiv.textContent = '';
+  logBody.innerHTML = '';
+
+  filtered.forEach(log => {
+    const category = categoryFor(log.eventType);
+    const isSuccess = SUCCESS_EVENTS.includes(log.eventType);
+    const row = document.createElement('tr');
+    row.innerHTML = `
+      <td>${new Date(log.timestamp).toLocaleString()}</td>
+      <td><span class="badge badge-${category}">${category}</span></td>
+      <td class="${isSuccess ? 'event-success' : 'event-failure'}">${log.eventType}</td>
+      <td>${log.personId}</td>
+      <td>${log.actionDetails}</td>
+      <td>${log.performedBy}</td>
+    `;
+    logBody.appendChild(row);
+  });
+
+  logTable.style.display = 'table';
+}
+
+refreshBtn.addEventListener('click', loadAuditLogs);
+filterSelect.addEventListener('change', renderLogs);
+window.addEventListener('DOMContentLoaded', loadAuditLogs);
+</script>
+
+</body>
+</html>

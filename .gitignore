@@ -1,0 +1,10 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+.pytest_cache/
+
+# Unrelated large image
+3ff8d9844c3e58e26ac7a9c6aa177586.jpeg

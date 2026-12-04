@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Face Recognition Service</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: Arial, sans-serif;
+    background: #f3f4f6;
+    min-height: 100vh;
+    padding: 40px 20px;
+  }
+  .container {
+    max-width: 640px;
+    margin: 0 auto;
+  }
+  .header {
+    text-align: center;
+    margin-bottom: 32px;
+  }
+  .header h1 {
+    font-size: 26px;
+    color: #111827;
+    margin-bottom: 6px;
+  }
+  .header p {
+    color: #6b7280;
+    font-size: 14px;
+  }
+  .status-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin-bottom: 32px;
+    padding: 10px 16px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: bold;
+  }
+  .status-bar.online  { background: #dcfce7; color: #166534; }
+  .status-bar.offline { background: #fee2e2; color: #991b1b; }
+  .status-bar.checking { background: #f3f4f6; color: #6b7280; }
+  .status-dot {
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+  .dot-online  { background: #16a34a; }
+  .dot-offline { background: #991b1b; }
+  .dot-checking { background: #9ca3af; }
+
+  .section-title {
+    font-size: 11px;
+    font-weight: bold;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #9ca3af;
+    margin-bottom: 10px;
+    padding-left: 2px;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-bottom: 24px;
+  }
+
+  .card {
+    background: white;
+    border-radius: 10px;
+    padding: 20px;
+    text-decoration: none;
+    color: inherit;
+    border: 1px solid #e5e7eb;
+    transition: box-shadow 0.15s, border-color 0.15s;
+    display: block;
+  }
+  .card:hover {
+    box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+    border-color: #d1d5db;
+  }
+  .card-icon {
+    font-size: 28px;
+    margin-bottom: 10px;
+  }
+  .card-title {
+    font-size: 15px;
+    font-weight: bold;
+    color: #111827;
+    margin-bottom: 4px;
+  }
+  .card-desc {
+    font-size: 12px;
+    color: #6b7280;
+    line-height: 1.5;
+  }
+
+  .card.enroll   { border-top: 3px solid #2563eb; }
+  .card.verify   { border-top: 3px solid #7c3aed; }
+  .card.view-enr { border-top: 3px solid #0891b2; }
+  .card.view-aud { border-top: 3px solid #d97706; }
+  .card.public   { border-top: 3px solid #16a34a; }
+
+  .footer {
+    text-align: center;
+    font-size: 12px;
+    color: #9ca3af;
+    margin-top: 16px;
+  }
+  .footer a {
+    color: #6b7280;
+    text-decoration: none;
+  }
+  .footer a:hover {
+    text-decoration: underline;
+  }
+</style>
+</head>
+<body>
+
+<div class="container">
+
+  <div class="header">
+    <h1>Face Recognition Service</h1>
+    <p>FRD v1.0 — Enrollment, Verification, Liveness &amp; Audit</p>
+  </div>
+
+  <div id="statusBar" class="status-bar checking">
+    <span class="status-dot dot-checking" id="statusDot"></span>
+    <span id="statusText">Checking service status...</span>
+  </div>
+
+  <div class="section-title">Actions</div>
+  <div class="grid">
+    <a href="enroll.html" class="card enroll">
+      <div class="card-icon">📷</div>
+      <div class="card-title">Enroll Face</div>
+      <div class="card-desc">Register a new person's face into the system with quality metadata capture.</div>
+    </a>
+    <a href="verify_live.html" class="card verify">
+      <div class="card-icon">✅</div>
+      <div class="card-title">Verify Face</div>
+      <div class="card-desc">Two-blink liveness check followed by face comparison against an enrolled record.</div>
+    </a>
+    <a href="public_verify.html" class="card public">
+      <div class="card-icon">🏢</div>
+      <div class="card-title">Punch-In (Public API)</div>
+      <div class="card-desc">Demonstrates the public attendance API — returns enrollment status, verification result and punch-in decision.</div>
+    </a>
+  </div>
+
+  <div class="section-title">Records</div>
+  <div class="grid">
+    <a href="view_enrollments.html" class="card view-enr">
+      <div class="card-icon">🗂️</div>
+      <div class="card-title">View Enrollments</div>
+      <div class="card-desc">Browse stored enrollments including face embeddings and capture quality metrics.</div>
+    </a>
+    <a href="view_audit.html" class="card view-aud">
+      <div class="card-icon">📋</div>
+      <div class="card-title">Audit Log</div>
+      <div class="card-desc">Timeline of every enrollment and verification event logged by the system.</div>
+    </a>
+  </div>
+
+  <div class="footer">
+    <a href="http://127.0.0.1:8000/docs" target="_blank">API Documentation (Swagger)</a>
+    &nbsp;·&nbsp;
+    Face Recognition Service v1.0
+  </div>
+
+</div>
+
+<script>
+const API_BASE = 'http://127.0.0.1:8000';
+
+async function checkServiceStatus() {
+  const bar = document.getElementById('statusBar');
+  const dot = document.getElementById('statusDot');
+  const text = document.getElementById('statusText');
+
+  try {
+    // Timeout after 3 seconds — if server doesn't respond, show offline immediately
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3000);
+
+    const res = await fetch(`${API_BASE}/monitoring/status`, {
+      signal: controller.signal
+    });
+    clearTimeout(timeout);
+    const data = await res.json();
+
+    if (data.status === 'UP') {
+      bar.className = 'status-bar online';
+      dot.className = 'status-dot dot-online';
+      text.textContent = 'Service is online — API running at ' + API_BASE;
+    } else {
+      bar.className = 'status-bar offline';
+      dot.className = 'status-dot dot-offline';
+      text.textContent = 'Service returned unexpected status: ' + data.status;
+    }
+  } catch (err) {
+    bar.className = 'status-bar offline';
+    dot.className = 'status-dot dot-offline';
+    text.textContent = 'Service offline — start the API server to use this application';
+  }
+}
+
+window.addEventListener('DOMContentLoaded', checkServiceStatus);
+</script>
+
+</body>
+</html>

@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Public Punch-In API — Test</title>
+<style>
+  body { font-family: Arial, sans-serif; max-width: 520px; margin: 40px auto; padding: 0 20px; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  p.subtitle { color: #555; margin-top: 0; margin-bottom: 24px; font-size: 14px; }
+  label { display: block; margin-top: 16px; margin-bottom: 4px; font-weight: bold; font-size: 14px; }
+  input[type="text"] {
+    width: 100%; padding: 8px; box-sizing: border-box; font-size: 14px;
+    border: 2px solid #e5e7eb; border-radius: 4px; transition: border-color 0.2s;
+  }
+  input[type="text"].active { border-color: #2563eb; }
+  video, canvas { width: 100%; border-radius: 4px; background: #222; margin-top: 8px; }
+  canvas { display: none; }
+  #liveStatus {
+    display: none; margin-top: 14px; padding: 10px 14px;
+    border-radius: 6px; font-size: 14px; font-weight: bold; text-align: center;
+  }
+  .status-waiting  { background: #fef9c3; color: #854d0e; }
+  .status-progress { background: #dbeafe; color: #1e40af; }
+  .status-passed   { background: #dcfce7; color: #166534; }
+  .status-failed   { background: #fee2e2; color: #991b1b; }
+  .status-warning  { background: #ffedd5; color: #9a3412; }
+  .hint { font-size: 12px; color: #6b7280; margin-top: 4px; }
+
+  /* Result card */
+  #result { margin-top: 20px; border-radius: 8px; overflow: hidden; font-size: 14px; }
+  .result-header {
+    padding: 14px 16px;
+    font-size: 18px;
+    font-weight: bold;
+    text-align: center;
+  }
+  .punch-allowed  { background: #16a34a; color: white; }
+  .punch-denied   { background: #991b1b; color: white; }
+  .result-body { padding: 14px 16px; border: 1px solid #e5e7eb; border-top: none; border-radius: 0 0 8px 8px; }
+  .result-row { margin: 6px 0; font-size: 13px; }
+  .result-row span { font-weight: bold; }
+  .badge {
+    display: inline-block; padding: 2px 8px; border-radius: 10px;
+    font-size: 11px; font-weight: bold; color: white;
+  }
+  .badge-enrolled  { background: #16a34a; }
+  .badge-not-enrolled { background: #991b1b; }
+
+  /* Raw JSON section */
+  #rawJson {
+    display: none; margin-top: 16px;
+    background: #f3f4f6; border-radius: 6px;
+    padding: 12px; font-family: monospace; font-size: 11px;
+    white-space: pre-wrap; word-break: break-all;
+    border: 1px solid #e5e7eb;
+  }
+  #toggleRaw {
+    display: none; margin-top: 10px;
+    font-size: 12px; color: #2563eb;
+    cursor: pointer; text-decoration: underline;
+  }
+</style>
+</head>
+<body>
+
+<h1>Public Punch-In API</h1>
+<p class="subtitle">
+  Demonstrates <code>POST /public/verify</code> — the attendance endpoint
+  for external applications. Enter your Person ID and blink twice; the API
+  returns whether the employee can punch in.
+</p>
+
+<label for="personId">Person ID</label>
+<input type="text" id="personId" placeholder="e.g. EMP001" autocomplete="off">
+<p class="hint" id="hint">Type your Person ID to begin the liveness check automatically.</p>
+
+<label>Camera</label>
+<video id="video" autoplay playsinline muted></video>
+<canvas id="canvas"></canvas>
+
+<div id="liveStatus" style="display:none;"></div>
+<div id="result"></div>
+<span id="toggleRaw">Show raw API response</span>
+<pre id="rawJson"></pre>
+
+<script>
+const video         = document.getElementById('video');
+const canvas        = document.getElementById('canvas');
+const personIdInput = document.getElementById('personId');
+const liveStatusDiv = document.getElementById('liveStatus');
+const resultDiv     = document.getElementById('result');
+const hintEl        = document.getElementById('hint');
+const toggleRaw     = document.getElementById('toggleRaw');
+const rawJsonEl     = document.getElementById('rawJson');
+
+const API_BASE          = 'http://127.0.0.1:8000';
+const FRAME_INTERVAL_MS = 150; // gap after response before next frame — prevents overlap
+// Lowered from 300ms: a real blink lasts ~100-400ms, and at 300ms sampling
+// gaps (on top of ~150-250ms processing time per frame) a fast blink could
+// land entirely between two sampled frames and never register. 150ms roughly
+// doubles the sampling rate. This is safe because frames are still only sent
+// after the previous response returns (recursive setTimeout, not setInterval)
+// so overlap still can't happen — only the gap size changed.
+const TYPING_DEBOUNCE_MS = 800;
+
+const TERMINAL_STATUSES = ['PASSED', 'FAILED', 'TIMEOUT', 'SPOOF_DETECTED'];
+const WARNING_STATUSES  = ['FACE_NOT_FOUND', 'FACE_TOO_FAR', 'FACE_TOO_CLOSE'];
+
+let streamInterval = null;
+let debounceTimer  = null;
+let sessionRunning = false;
+let cameraReady    = false;  // true only once the video element has real, decoded frames
+
+navigator.mediaDevices.getUserMedia({ video: true })
+  .then(stream => {
+    video.srcObject = stream;
+    // videoWidth/videoHeight are 0 until the browser has actually decoded a
+    // frame. Capturing before this point sends a 0x0 (or garbage) canvas to
+    // the server, which is the exact "corrupted first frame" scenario that
+    // causes dlib to return hundreds of false-positive face boxes and crash
+    // the process. Wait for loadedmetadata AND a nonzero dimension.
+    video.addEventListener('loadedmetadata', () => {
+      cameraReady = true;
+    });
+  })
+  .catch(err => {
+    resultDiv.innerHTML = `<div class="result-body">Camera access failed: ${err.message}</div>`;
+  });
+
+function captureFrameBase64() {
+  if (!cameraReady || video.videoWidth === 0 || video.videoHeight === 0) {
+    return null;  // caller must treat this as "not ready yet", not send it
+  }
+  canvas.width  = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg').split(',')[1];
+}
+
+function setLiveStatus(text, cssClass) {
+  liveStatusDiv.style.display = 'block';
+  liveStatusDiv.textContent   = text;
+  liveStatusDiv.className     = cssClass;
+}
+
+personIdInput.addEventListener('input', () => {
+  const personId = personIdInput.value.trim();
+  clearTimeout(debounceTimer);
+  clearTimeout(streamInterval);
+  clearInterval(streamInterval);
+  streamInterval = null;
+  sessionRunning = false;  // always force reset on new input
+  resultDiv.innerHTML = '';
+  liveStatusDiv.style.display = 'none';
+  toggleRaw.style.display = 'none';
+  rawJsonEl.style.display = 'none';
+  personIdInput.classList.remove('active');
+
+  if (!personId) {
+    hintEl.textContent = 'Type your Person ID to begin the liveness check automatically.';
+    return;
+  }
+
+  hintEl.textContent = `Starting liveness check in ${TYPING_DEBOUNCE_MS / 1000}s...`;
+  debounceTimer = setTimeout(() => startFullFlow(personId), TYPING_DEBOUNCE_MS);
+});
+
+async function startFullFlow(personId) {
+  if (sessionRunning) return;
+  sessionRunning = true;
+  personIdInput.classList.add('active');
+  hintEl.textContent = 'Liveness check in progress...';
+  setLiveStatus('Starting liveness check...', 'status-waiting');
+
+  try {
+    const startRes  = await fetch(`${API_BASE}/liveness/start`, { method: 'POST' });
+    const startData = await startRes.json();
+    const sessionId = startData.sessionId;
+
+    setLiveStatus(startData.instruction, 'status-progress');
+
+    const finalLivenessStatus = await streamFramesUntilDone(sessionId);
+
+    if (finalLivenessStatus === 'PASSED') {
+      setLiveStatus('Liveness PASSED — calling public punch-in API...', 'status-passed');
+      await callPublicVerify(personId, sessionId);
+    } else if (finalLivenessStatus === 'SPOOF_DETECTED') {
+      setLiveStatus('Spoof attempt detected. Punch-in denied.', 'status-failed');
+    } else {
+      setLiveStatus(
+        `Liveness did not pass (${finalLivenessStatus}). Edit Person ID to retry.`,
+        'status-failed'
+      );
+    }
+  } catch (err) {
+    resultDiv.innerHTML =
+      `<div class="result-body">Request failed: ${err.message}<br><br>` +
+      `Make sure the API server is running at ${API_BASE}</div>`;
+  } finally {
+    sessionRunning = false;
+    personIdInput.classList.remove('active');
+    hintEl.textContent = 'Edit Person ID to run again.';
+  }
+}
+
+function streamFramesUntilDone(sessionId) {
+  return new Promise((resolve) => {
+    let stopped = false;
+
+    async function sendNextFrame() {
+      if (stopped) return;
+      const frame = captureFrameBase64();
+      if (frame === null) {
+        // Camera not ready yet (or user backgrounded the tab) — retry
+        // shortly instead of sending a 0-dimension frame to the server.
+        streamInterval = setTimeout(sendNextFrame, FRAME_INTERVAL_MS);
+        return;
+      }
+      try {
+        const res   = await fetch(`${API_BASE}/liveness/frame`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId, image: frame })
+        });
+        const data = await res.json();
+        if (data.message) {
+          const isWarning = WARNING_STATUSES.includes(data.status);
+          setLiveStatus(data.message, isWarning ? 'status-warning' : 'status-progress');
+        }
+        if (TERMINAL_STATUSES.includes(data.status)) {
+          stopped = true;
+          resolve(data.status);
+        } else {
+          streamInterval = setTimeout(sendNextFrame, FRAME_INTERVAL_MS);
+        }
+      } catch (err) {
+        stopped = true;
+        resolve('FAILED');
+      }
+    }
+
+    sendNextFrame();
+  });
+}
+
+async function callPublicVerify(personId, sessionId) {
+  const image = captureFrameBase64();
+  if (image === null) {
+    setLiveStatus('Camera frame not ready — please try again.', 'status-failed');
+    return;
+  }
+
+  const res  = await fetch(`${API_BASE}/public/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ personId, sessionId, image })
+  });
+  const data = await res.json();
+
+  renderPunchInResult(data);
+
+  // Show raw JSON toggle so the user can inspect the full API response.
+  rawJsonEl.textContent   = JSON.stringify(data, null, 2);
+  toggleRaw.style.display = 'inline';
+  toggleRaw.onclick = () => {
+    const visible = rawJsonEl.style.display === 'block';
+    rawJsonEl.style.display = visible ? 'none' : 'block';
+    toggleRaw.textContent   = visible ? 'Show raw API response' : 'Hide raw API response';
+  };
+}
+
+function renderPunchInResult(data) {
+  const allowed = data.canPunchIn;
+
+  resultDiv.innerHTML = `
+    <div class="result-header ${allowed ? 'punch-allowed' : 'punch-denied'}">
+      ${allowed ? '✅ PUNCH-IN APPROVED' : '❌ PUNCH-IN DENIED'}
+    </div>
+    <div class="result-body">
+      <div class="result-row">
+        <span>Person ID:</span> ${data.personId}
+      </div>
+      <div class="result-row">
+        <span>Enrolled:</span>
+        <span class="badge ${data.isEnrolled ? 'badge-enrolled' : 'badge-not-enrolled'}">
+          ${data.isEnrolled ? 'YES' : 'NO'}
+        </span>
+      </div>
+      <div class="result-row">
+        <span>Enrollment ID:</span> ${data.enrollmentId || 'N/A'}
+      </div>
+      <div class="result-row">
+        <span>Verification Status:</span> ${data.verificationStatus}
+      </div>
+      <div class="result-row">
+        <span>Can Punch In:</span> ${data.canPunchIn ? 'Yes' : 'No'}
+      </div>
+      <div class="result-row">
+        <span>Verification ID:</span> ${data.verificationId || 'N/A'}
+      </div>
+      <div class="result-row">
+        <span>Timestamp:</span> ${new Date(data.timestamp).toLocaleString()}
+      </div>
+      <div class="result-row" style="margin-top:10px; color:#555;">
+        ${data.message}
+      </div>
+    </div>
+  `;
+}
+</script>
+
+</body>
+</html>

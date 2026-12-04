@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Face Enrollment</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    max-width: 480px;
+    margin: 40px auto;
+    padding: 0 20px;
+  }
+  h1 {
+    font-size: 22px;
+    margin-bottom: 4px;
+  }
+  p.subtitle {
+    color: #555;
+    margin-top: 0;
+    margin-bottom: 24px;
+  }
+  label {
+    display: block;
+    margin-top: 16px;
+    margin-bottom: 4px;
+    font-weight: bold;
+    font-size: 14px;
+  }
+  input[type="text"] {
+    width: 100%;
+    padding: 8px;
+    box-sizing: border-box;
+    font-size: 14px;
+  }
+  video, canvas {
+    width: 100%;
+    border-radius: 4px;
+    background: #222;
+    margin-top: 8px;
+  }
+  canvas {
+    display: none;
+  }
+  button {
+    margin-top: 16px;
+    padding: 10px 16px;
+    font-size: 14px;
+    cursor: pointer;
+    border: none;
+    border-radius: 4px;
+    color: white;
+  }
+  #captureBtn {
+    background: #444;
+  }
+  #enrollBtn {
+    background: #2563eb;
+  }
+  #enrollBtn:disabled {
+    background: #9ca3af;
+    cursor: not-allowed;
+  }
+  #result {
+    margin-top: 20px;
+    padding: 12px;
+    border-radius: 4px;
+    font-size: 14px;
+    white-space: pre-wrap;
+  }
+  .success {
+    background: #dcfce7;
+    color: #166534;
+  }
+  .error {
+    background: #fee2e2;
+    color: #991b1b;
+  }
+</style>
+</head>
+<body>
+
+<h1>Face Enrollment</h1>
+<p class="subtitle">Capture a photo and register a new face enrollment.</p>
+
+<label for="personId">Person ID</label>
+<input type="text" id="personId" placeholder="e.g. EMP001">
+
+<label for="personName">Person Name</label>
+<input type="text" id="personName" placeholder="e.g. John Doe">
+
+<label for="organizationId">Organisation ID (optional, numbers only)</label>
+<input type="text" id="organizationId" placeholder="e.g. 1001" inputmode="numeric" pattern="[0-9]*">
+
+<label>Camera</label>
+<video id="video" autoplay playsinline></video>
+<canvas id="canvas"></canvas>
+
+<button id="captureBtn">Capture Photo</button>
+<button id="enrollBtn" disabled>Enroll</button>
+
+<div id="result"></div>
+
+<script>
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const captureBtn = document.getElementById('captureBtn');
+const enrollBtn = document.getElementById('enrollBtn');
+const resultDiv = document.getElementById('result');
+
+let capturedImageBase64 = null;
+
+// Start the camera as soon as the page loads.
+navigator.mediaDevices.getUserMedia({ video: true })
+  .then(stream => {
+    video.srcObject = stream;
+  })
+  .catch(err => {
+    resultDiv.textContent = "Camera access failed: " + err.message;
+    resultDiv.className = "error";
+  });
+
+captureBtn.addEventListener('click', () => {
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+  // Convert the captured frame to base64 (strip the "data:image/jpeg;base64," prefix
+  // since the API expects just the raw base64 string).
+  const dataUrl = canvas.toDataURL('image/jpeg');
+  capturedImageBase64 = dataUrl.split(',')[1];
+
+  canvas.style.display = 'block';
+  enrollBtn.disabled = false;
+  resultDiv.textContent = '';
+});
+
+enrollBtn.addEventListener('click', async () => {
+  const personId = document.getElementById('personId').value.trim();
+  const personName = document.getElementById('personName').value.trim();
+  const organizationId = document.getElementById('organizationId').value.trim();
+
+  if (!personId || !personName) {
+    resultDiv.textContent = "Person ID and Person Name are required.";
+    resultDiv.className = "error";
+    return;
+  }
+  if (!capturedImageBase64) {
+    resultDiv.textContent = "Please capture a photo first.";
+    resultDiv.className = "error";
+    return;
+  }
+  if (organizationId && !/^\d+$/.test(organizationId)) {
+    resultDiv.textContent = "Organisation ID must contain numbers only.";
+    resultDiv.className = "error";
+    return;
+  }
+
+  enrollBtn.disabled = true;
+  resultDiv.textContent = "Submitting enrollment...";
+  resultDiv.className = "";
+
+  try {
+    const response = await fetch('http://127.0.0.1:8000/enrollments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        personId: personId,
+        personName: personName,
+        organizationId: organizationId || null,
+        image: capturedImageBase64
+      })
+    });
+
+    const data = await response.json();
+
+    if (data.success) {
+      resultDiv.textContent =
+        "Enrollment successful.\n" +
+        "Enrollment ID: " + data.enrollmentId + "\n" +
+        "Status: " + data.status;
+      resultDiv.className = "success";
+    } else {
+      resultDiv.textContent = "Enrollment failed: " + data.message;
+      resultDiv.className = "error";
+    }
+  } catch (err) {
+    resultDiv.textContent = "Request failed: " + err.message +
+      "\n\nMake sure the API server is running at http://127.0.0.1:8000";
+    resultDiv.className = "error";
+  } finally {
+    enrollBtn.disabled = false;
+  }
+});
+</script>
+
+</body>
+</html>

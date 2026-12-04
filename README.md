@@ -11,7 +11,7 @@ tracking**, built with FastAPI, `face_recognition` (dlib) and MongoDB. Other app
 attendance or HR system, can call it to confirm that the person in front of the camera is a live, enrolled person
 before letting them punch in.
 
-**Live demo:** _coming soon_
+**Live demo: https://face-recognition-service-zouj.onrender.com** (enroll with your webcam, then verify with the blink check; API docs at [/docs](https://face-recognition-service-zouj.onrender.com/docs)). It runs on a free server, so the first request after a quiet period can take about a minute; demo records are deleted after 24 hours.
 
 ## Features
 
@@ -158,7 +158,7 @@ on every push, against the Docker image and a real MongoDB.
 
 ## Deployment
 
-The live demo runs on **Render** (free web service, Docker) with a free **MongoDB Atlas** cluster.
+The [live demo](https://face-recognition-service-zouj.onrender.com) runs on **Render** (free web service, Docker) with a free **MongoDB Atlas** cluster.
 
 - `Dockerfile`: Python 3.11 image with a prebuilt dlib (`dlib-bin`) and headless OpenCV
   (`requirements-deploy.txt`). It listens on `$PORT`. The service uses about 250 MB of RAM.

@@ -14,7 +14,7 @@ jobs:
         image: mongo:7
         ports: ["27017:27017"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Build the Docker image
         run: docker build -t face-service .

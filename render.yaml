@@ -4,6 +4,7 @@ services:
     name: face-recognition-service
     runtime: docker
     plan: free
+    region: singapore          # closest Render region to India; put the Atlas cluster in Singapore too
     healthCheckPath: /monitoring/status
     envVars:
       - key: MONGO_URI          # MongoDB Atlas connection string (secret, entered in the Render dashboard)

@@ -17,7 +17,7 @@
     // 640 px wide frames: at lower resolutions the eye opening is only a few pixels tall and
     // the eye measurement becomes too noisy to separate blinks from noise.
     constructor({ video, apiBase, onUpdate = () => {}, fps = 12, width = 640, quality = 0.7,
-                  maxBatch = 12, maxQueue = 36 }) {
+                  maxBatch = 16, maxQueue = 48 }) {
       Object.assign(this, { video, apiBase, onUpdate, fps, width, quality, maxBatch, maxQueue });
       this.canvas = document.createElement('canvas');
       this.queue = [];

@@ -12,9 +12,11 @@ Two design decisions make this reliable:
 
 1. Enough frames. A blink is shorter than the time the server needs to run face detection on a slow
    CPU, so analysing one frame per request (the first version) saw roughly one frame per second and
-   missed most blinks. Now face *detection* (slow, ~90 ms on a laptop and ~10x that on a free cloud
-   instance) runs once per batch, and the face box is then tracked from frame to frame using the
-   landmarks themselves. The landmark step is fast (~1 ms), so every captured frame is analysed.
+   missed most blinks. Now face *detection* (slow, ~90 ms on a laptop and several times that on a
+   free cloud instance) runs once per batch on a half-size frame, and the face box is reused for the
+   following frames (detected again if the face moves). The landmark step is fast (~1-3 ms), so
+   every captured frame is analysed. The face crop is enlarged before landmarks are found, because
+   dlib rounds landmarks to whole pixels and an open eye is only 4-6 px tall in a webcam frame.
 
 2. A personal threshold. A fixed "EAR below 0.25 means closed" rule fails for many people: eye shape,
    glasses, camera angle and smiling all change the open-eye EAR (a smiling test photo sits at 0.21
@@ -28,6 +30,7 @@ screen/photo replay check from face_service.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from collections import deque
@@ -50,9 +53,12 @@ logger = logging.getLogger("liveness")
 
 # --- Session rules -----------------------------------------------------------------------------
 BLINKS_REQUIRED = 2
-MAX_LIVENESS_SECONDS = 20.0      # counted from the first frame the server receives
+# Time limit, counted from the first frame the server receives. The FRD asks for 5 seconds; the
+# default is longer because the public demo runs on a slow free server and visitors first read the
+# instruction. Set LIVENESS_TIMEOUT_SECONDS=5 for strict FRD behaviour.
+MAX_LIVENESS_SECONDS = float(os.environ.get("LIVENESS_TIMEOUT_SECONDS", "15"))
 MAX_FRAMES_PER_REQUEST = 20
-MIN_LIVENESS_FRAME_DIMENSION = 120  # smaller frames are rejected before they reach dlib
+MIN_LIVENESS_FRAME_DIMENSION = 200  # smaller frames are rejected before they reach dlib
 
 # --- Blink rules (see BlinkDetector) -----------------------------------------------------------
 CLOSE_RATIO = 0.80       # eyes are "closing" when EAR < 80% of the person's open-eye EAR
@@ -92,8 +98,9 @@ def eye_aspect_ratio(eye_points: Sequence[tuple]) -> float:
 def enhance_for_detection(image: np.ndarray) -> np.ndarray:
     """CLAHE on the luminance channel: lifts local contrast in dim or backlit frames.
 
-    dlib's HOG detector and landmark model are sensitive to contrast. This copy is used only for
-    finding the face and the eyes; the replay check always sees the original pixels.
+    dlib's HOG detector is sensitive to contrast. This copy is used only for finding the face; the
+    landmark step and the replay check see the original pixels (CLAHE amplifies sensor noise, which
+    made the eye measurement noisier in testing).
     """
     lab = cv2.cvtColor(image, cv2.COLOR_RGB2LAB)
     l_channel, a_channel, b_channel = cv2.split(lab)
@@ -112,8 +119,8 @@ class BlinkDetector:
                         (so a single noisy frame that dips a little is not a blink)
     The baseline is the median of recent open-state EAR values, so it follows the person
     (and slow changes such as a smile or a head tilt) but ignores the blinks themselves. If the eyes
-    stay "closed" much longer than a blink, the closure is abandoned and its samples are added to
-    the baseline, so a lasting change of posture cannot lock the detector in the closed state.
+    stay "closed" much longer than a blink, the closure is abandoned and the baseline restarts from
+    the current level, so a lasting change of posture cannot lock the detector in the closed state.
     """
 
     def __init__(self) -> None:

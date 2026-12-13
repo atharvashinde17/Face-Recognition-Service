@@ -26,7 +26,7 @@ before letting them punch in.
 - **Liveness detection (two blinks).** The browser captures about 12 frames per second and sends them in small
   batches. For every frame the service measures the eye aspect ratio (EAR) from dlib's facial landmarks, and a
   blink state machine counts a blink when EAR drops well below the person's own open-eye level and recovers
-  within 0.8 s. Two blinks within 20 seconds pass, so a printed photo cannot. See
+  within 0.8 s. Two blinks within the time limit (15 s by default, configurable) pass, so a printed photo cannot. See
   [How blink detection works](#how-blink-detection-works).
 - **Screen and video replay checks.** Texture-variance and edge-density heuristics on the face region flag
   photos held up on a phone or monitor. Two or more signals must fail together, which keeps false rejections
@@ -188,6 +188,7 @@ The [live demo](https://face-recognition-service-zouj.onrender.com) runs on **Re
 | `MONGO_URI` | `mongodb://localhost:27017` | MongoDB connection string |
 | `DB_NAME` | `face_service` | Database name |
 | `DATA_RETENTION_HOURS` | `0` (keep forever) | If set, MongoDB TTL indexes delete records this many hours after creation (24 in the public demo) |
+| `LIVENESS_TIMEOUT_SECONDS` | `15` | Time allowed for the two blinks, from the first frame (the FRD specifies 5) |
 
 To run the container anywhere: `docker build -t face-service . && docker run -p 8000:8000 -e MONGO_URI=... face-service`.
 
@@ -244,6 +245,10 @@ so the eyes always looked closed and a blink could never be counted.
 **Measured** (synthetic blinks painted onto a real webcam photo, with head movement and sensor noise): no false
 blinks in 50 s of open eyes; all two-frame blinks detected; a 12-frame batch is analysed in about 85 ms on a
 laptop. In a browser test with a fake camera, the page counted each blink within 0.2 s and verified the person.
+
+## Documentation
+
+Full technical documentation (pipeline details, liveness design, data model, API, testing, limitations): [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md).
 
 ## Design notes
 

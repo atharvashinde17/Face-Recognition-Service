@@ -23,9 +23,11 @@ before letting them punch in.
   - no face, or more than one face;
   - image too small or unreadable;
   - face too far from the camera (under 4% of the frame) or too close (over 75%).
-- **Liveness detection (two blinks).** A session-based state machine processes webcam frames and computes the
-  eye aspect ratio (EAR) from facial landmarks. The person must blink twice within an 8-second window, so a
-  printed photo cannot pass.
+- **Liveness detection (two blinks).** The browser captures about 12 frames per second and sends them in small
+  batches. For every frame the service measures the eye aspect ratio (EAR) from dlib's facial landmarks, and a
+  blink state machine counts a blink when EAR drops well below the person's own open-eye level and recovers
+  within 0.8 s. Two blinks within 20 seconds pass, so a printed photo cannot. See
+  [How blink detection works](#how-blink-detection-works).
 - **Screen and video replay checks.** Texture-variance and edge-density heuristics on the face region flag
   photos held up on a phone or monitor. Two or more signals must fail together, which keeps false rejections
   of real faces low.
@@ -57,7 +59,7 @@ flowchart LR
 
 **Verification flow** used by the punch-in API:
 1. The client starts a liveness session (`POST /liveness/start`).
-2. It streams webcam frames (`POST /liveness/frame`) until the person has blinked twice. The session is then `PASSED`.
+2. It streams webcam frames in batches (`POST /liveness/frame`) until the person has blinked twice. The session is then `PASSED`, and it can be used for one verification within 2 minutes.
 3. The client sends a photo with the passed session id to `POST /public/verify`.
 4. The service checks quality and spoofing, extracts the face embedding and compares it with the stored template.
 5. It returns `canPunchIn = true` only when the status is `VERIFIED`, and logs the attempt to the audit trail.
@@ -78,7 +80,7 @@ Interactive documentation (Swagger UI) is generated automatically at **http://12
 | GET | `/verifications/{verification_id}` | Get one verification record |
 | GET | `/verifications/history/{person_id}` | Verification history of a person |
 | POST | `/liveness/start` | Start a blink-liveness session |
-| POST | `/liveness/frame` | Send one webcam frame to a liveness session |
+| POST | `/liveness/frame` | Send webcam frames to a liveness session (`images` + `timestamps` batch, or one `image`) |
 | POST | `/public/verify` | Punch-in check for external apps (liveness + face verification) |
 | GET | `/audit/all` | All audit events |
 | GET | `/audit/enrollment/{person_id}` | Enrollment audit events of a person |
@@ -150,11 +152,26 @@ With the service running, open **http://127.0.0.1:8000/**. The service also serv
 
 Sample images for testing are included (`test_photo_1.jpg`, `test_photo_2.jpg`, `test_photo_3.jpeg`).
 
-### 5. Smoke test
+### 5. Tests
 
-`python tests/smoke_test.py http://127.0.0.1:8000 test_photo_3.jpeg` enrolls a sample photo, verifies it,
-checks that an unknown person is rejected, and deletes the test enrollment. GitHub Actions runs the same test
-on every push, against the Docker image and a real MongoDB.
+```bash
+pip install mongomock==4.3.0
+pytest
+```
+
+26 tests, no database server needed (the API tests use mongomock, an in-memory MongoDB):
+
+- `tests/test_blink_detector.py`: the blink state machine on synthetic EAR signals (normal blinks, a person
+  whose open-eye EAR is only 0.21, single-frame blinks, noise, a smile, eyes held shut, posture changes).
+- `tests/test_liveness_pipeline.py`: the full pipeline on real images through dlib. Closed eyes are simulated by
+  painting the eyelids on a webcam photo; also checks that 12 frames are analysed well within one second.
+- `tests/test_api.py`: liveness sessions, the liveness gate on `/verifications` and `/public/verify`, single use
+  and expiry of a passed session.
+
+`python tests/smoke_test.py http://127.0.0.1:8000 test_photo_3.jpeg` is an end-to-end check against a running
+service: it enrolls a sample photo, verifies it, checks that an unknown person is rejected, and deletes the test
+enrollment. GitHub Actions runs pytest, then builds the Docker image and runs the smoke test against a real
+MongoDB, on every push.
 
 ## Deployment
 
@@ -195,12 +212,38 @@ face-recognition-service/
 │   ├── schemas/                 # Pydantic request/response models
 │   └── db/session.py            # MongoDB client, collections and indexes
 ├── web/                         # Browser pages (served at /): enrollment, live verification, viewers
-├── tests/smoke_test.py          # End-to-end test: enroll, verify, reject unknown person
+├── web/liveness-client.js       # Shared camera capture + batched upload for the liveness check
+├── tests/                       # pytest suite (blink logic, dlib pipeline, API) and smoke_test.py
 ├── Dockerfile, requirements-deploy.txt, render.yaml   # Deployment (Docker, Render)
-├── .github/workflows/ci.yml     # CI: build the image and run the smoke test against MongoDB
+├── .github/workflows/ci.yml     # CI: pytest, then build the image and run the smoke test against MongoDB
 ├── requirements.txt             # Local development
 └── README.md
 ```
+
+## How blink detection works
+
+1. **Capture.** `web/liveness-client.js` grabs a 640-pixel-wide frame about 12 times a second into a queue, and
+   uploads the queue in batches with one request in flight at a time. A slow server or network never lowers the
+   sampling rate; frames just travel in bigger batches.
+2. **Find the face once per batch.** HOG face detection is the slow step (about 90 ms per frame on a laptop and
+   several times that on a free cloud instance), so it runs on a half-size copy of the first frame of each batch.
+   The face box is reused for the following frames and detected again only if the face moves.
+3. **Measure the eyes on every frame.** dlib's 68-point landmark model (about 1 ms) gives six points per eye, and
+   EAR = (sum of the two lid-to-lid distances) / (2 × corner-to-corner distance). dlib rounds landmarks to whole
+   pixels, and an open eye is only 4-6 pixels tall at webcam resolution, so the face crop is enlarged to about
+   300 px before the landmark model runs (this lowered the frame-to-frame EAR noise by about a third).
+4. **Personal threshold.** Instead of a fixed "EAR below 0.25 means closed" rule, the detector keeps the median
+   of the last ~2 s of open-eye EAR values as that person's baseline. A blink is counted when EAR falls below 80%
+   of the baseline, reaches below 72%, and is back above 88% within 0.8 s.
+
+**Why the first version missed blinks.** It sent one frame per request and waited for the answer, so on the
+free server it analysed about one frame per second, while a blink lasts 100-400 ms. And its fixed 0.25
+threshold failed for faces whose open-eye EAR is lower: a smiling test photo measures 0.21 with the eyes open,
+so the eyes always looked closed and a blink could never be counted.
+
+**Measured** (synthetic blinks painted onto a real webcam photo, with head movement and sensor noise): no false
+blinks in 50 s of open eyes; all two-frame blinks detected; a 12-frame batch is analysed in about 85 ms on a
+laptop. In a browser test with a fake camera, the page counted each blink within 0.2 s and verified the person.
 
 ## Design notes
 

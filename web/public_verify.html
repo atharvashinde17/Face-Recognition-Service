@@ -59,6 +59,15 @@
     font-size: 12px; color: #2563eb;
     cursor: pointer; text-decoration: underline;
   }
+  #blinkMeter { display: none; margin-top: 10px; font-size: 13px; color: #374151; }
+  .blink-row, .eye-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+  .blink-row > span:first-child, .eye-row > span:first-child { width: 48px; font-weight: bold; }
+  .blink-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #9ca3af; display: inline-block; transition: background 0.15s, border-color 0.15s; }
+  .blink-dot.done { background: #16a34a; border-color: #16a34a; }
+  .blink-count { color: #6b7280; }
+  .eye-bar { flex: 1; height: 8px; background: #e5e7eb; border-radius: 4px; overflow: hidden; }
+  .eye-fill { height: 100%; background: #2563eb; transition: width 0.12s; }
+  .eye-fill.closed { background: #f59e0b; }
 </style>
 </head>
 <body>
@@ -79,10 +88,12 @@
 <canvas id="canvas"></canvas>
 
 <div id="liveStatus" style="display:none;"></div>
+<div id="blinkMeter"></div>
 <div id="result"></div>
 <span id="toggleRaw">Show raw API response</span>
 <pre id="rawJson"></pre>
 
+<script src="liveness-client.js"></script>
 <script>
 const video         = document.getElementById('video');
 const canvas        = document.getElementById('canvas');
@@ -93,25 +104,17 @@ const hintEl        = document.getElementById('hint');
 const toggleRaw     = document.getElementById('toggleRaw');
 const rawJsonEl     = document.getElementById('rawJson');
 
-const API_BASE          = location.protocol.startsWith('http') ? location.origin : 'http://127.0.0.1:8000';
-const FRAME_INTERVAL_MS = 150; // gap after response before next frame — prevents overlap
-// Lowered from 300ms: a real blink lasts ~100-400ms, and at 300ms sampling
-// gaps (on top of ~150-250ms processing time per frame) a fast blink could
-// land entirely between two sampled frames and never register. 150ms roughly
-// doubles the sampling rate. This is safe because frames are still only sent
-// after the previous response returns (recursive setTimeout, not setInterval)
-// so overlap still can't happen — only the gap size changed.
-const TYPING_DEBOUNCE_MS = 800;
+const blinkMeter    = document.getElementById('blinkMeter');
 
-const TERMINAL_STATUSES = ['PASSED', 'FAILED', 'TIMEOUT', 'SPOOF_DETECTED'];
+const API_BASE          = location.protocol.startsWith('http') ? location.origin : 'http://127.0.0.1:8000';
+const TYPING_DEBOUNCE_MS = 800;
 const WARNING_STATUSES  = ['FACE_NOT_FOUND', 'FACE_TOO_FAR', 'FACE_TOO_CLOSE'];
 
-let streamInterval = null;
 let debounceTimer  = null;
-let sessionRunning = false;
+let currentRun     = null;   // the LivenessRun in progress, if any
 let cameraReady    = false;  // true only once the video element has real, decoded frames
 
-navigator.mediaDevices.getUserMedia({ video: true })
+navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 } } })
   .then(stream => {
     video.srcObject = stream;
     // videoWidth/videoHeight are 0 until the browser has actually decoded a
@@ -134,7 +137,7 @@ function captureFrameBase64() {
   canvas.width  = video.videoWidth;
   canvas.height = video.videoHeight;
   canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg').split(',')[1];
+  return canvas.toDataURL('image/jpeg', 0.92).split(',')[1];
 }
 
 function setLiveStatus(text, cssClass) {
@@ -146,12 +149,11 @@ function setLiveStatus(text, cssClass) {
 personIdInput.addEventListener('input', () => {
   const personId = personIdInput.value.trim();
   clearTimeout(debounceTimer);
-  clearTimeout(streamInterval);
-  clearInterval(streamInterval);
-  streamInterval = null;
-  sessionRunning = false;  // always force reset on new input
+  if (currentRun) currentRun.stop();  // always force reset on new input
+  currentRun = null;
   resultDiv.innerHTML = '';
   liveStatusDiv.style.display = 'none';
+  blinkMeter.style.display = 'none';
   toggleRaw.style.display = 'none';
   rawJsonEl.style.display = 'none';
   personIdInput.classList.remove('active');
@@ -166,24 +168,31 @@ personIdInput.addEventListener('input', () => {
 });
 
 async function startFullFlow(personId) {
-  if (sessionRunning) return;
-  sessionRunning = true;
+  if (currentRun) return;
+  const run = new LivenessRun({
+    video,
+    apiBase: API_BASE,
+    onUpdate: data => {
+      if (run !== currentRun) return;  // a newer run replaced this one
+      if (data.message) {
+        const isWarning = WARNING_STATUSES.includes(data.status);
+        setLiveStatus(data.message, isWarning ? 'status-warning' : 'status-progress');
+      }
+      renderBlinkMeter(blinkMeter, data);
+    },
+  });
+  currentRun = run;
   personIdInput.classList.add('active');
   hintEl.textContent = 'Liveness check in progress...';
   setLiveStatus('Starting liveness check...', 'status-waiting');
 
   try {
-    const startRes  = await fetch(`${API_BASE}/liveness/start`, { method: 'POST' });
-    const startData = await startRes.json();
-    const sessionId = startData.sessionId;
-
-    setLiveStatus(startData.instruction, 'status-progress');
-
-    const finalLivenessStatus = await streamFramesUntilDone(sessionId);
+    const finalLivenessStatus = await run.start();
+    if (run !== currentRun) return;  // cancelled because the Person ID changed
 
     if (finalLivenessStatus === 'PASSED') {
       setLiveStatus('Liveness PASSED — calling public punch-in API...', 'status-passed');
-      await callPublicVerify(personId, sessionId);
+      await callPublicVerify(personId, run.sessionId);
     } else if (finalLivenessStatus === 'SPOOF_DETECTED') {
       setLiveStatus('Spoof attempt detected. Punch-in denied.', 'status-failed');
     } else {
@@ -193,54 +202,17 @@ async function startFullFlow(personId) {
       );
     }
   } catch (err) {
+    if (run !== currentRun) return;
     resultDiv.innerHTML =
       `<div class="result-body">Request failed: ${err.message}<br><br>` +
       `Make sure the API server is running at ${API_BASE}</div>`;
   } finally {
-    sessionRunning = false;
-    personIdInput.classList.remove('active');
-    hintEl.textContent = 'Edit Person ID to run again.';
-  }
-}
-
-function streamFramesUntilDone(sessionId) {
-  return new Promise((resolve) => {
-    let stopped = false;
-
-    async function sendNextFrame() {
-      if (stopped) return;
-      const frame = captureFrameBase64();
-      if (frame === null) {
-        // Camera not ready yet (or user backgrounded the tab) — retry
-        // shortly instead of sending a 0-dimension frame to the server.
-        streamInterval = setTimeout(sendNextFrame, FRAME_INTERVAL_MS);
-        return;
-      }
-      try {
-        const res   = await fetch(`${API_BASE}/liveness/frame`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sessionId, image: frame })
-        });
-        const data = await res.json();
-        if (data.message) {
-          const isWarning = WARNING_STATUSES.includes(data.status);
-          setLiveStatus(data.message, isWarning ? 'status-warning' : 'status-progress');
-        }
-        if (TERMINAL_STATUSES.includes(data.status)) {
-          stopped = true;
-          resolve(data.status);
-        } else {
-          streamInterval = setTimeout(sendNextFrame, FRAME_INTERVAL_MS);
-        }
-      } catch (err) {
-        stopped = true;
-        resolve('FAILED');
-      }
+    if (run === currentRun) {
+      currentRun = null;
+      personIdInput.classList.remove('active');
+      hintEl.textContent = 'Edit Person ID to run again.';
     }
-
-    sendNextFrame();
-  });
+  }
 }
 
 async function callPublicVerify(personId, sessionId) {
